@@ -246,7 +246,7 @@ function buildSanta(){
   const bag=vecModel(new THREE.SphereGeometry(.34,8,6),0x4a3a08,AMB);bag.position.set(-.1,.7,-.38);s.add(bag);
   const legL=vecModel(new THREE.BoxGeometry(.17,.4,.2),0x6a0a0a,RED);legL.position.set(-.14,.1,0);
   const legR=legL.clone();legR.position.x=.14;s.add(legL,legR);
-  s.scale.setScalar(2.1);const root=new THREE.Group();root.add(s);root.userData={legL,legR,bag};return root;
+  s.scale.setScalar(1.7);const root=new THREE.Group();root.add(s);root.userData={legL,legR,bag};return root;
 }
 const santa=buildSanta();street.add(santa);
 
@@ -335,7 +335,7 @@ let mode='globe',tracking=true;
 function toStreet(){
   if(mode==='street')return;mode='street';rp.scene=streetScene;rp.camera=sCam;
   gCtl.enabled=false;sCtl.enabled=true;
-  sCtl.target.copy(santa.position);sCam.position.copy(santa.position).add(new THREE.Vector3(0,5,12));
+  sCtl.target.copy(santa.position);sCam.position.copy(santa.position).add(new THREE.Vector3(0,8,22));
   $('bStreet').style.display='none';$('bGlobe').style.display='';bloom.strength=1.1;
 }
 function toGlobe(){

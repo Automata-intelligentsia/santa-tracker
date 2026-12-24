@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>NORAD SANTA TRACKING SYSTEM</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
+:root{--g:#39ff6a;--gd:#0b4d1c;--a:#ffb000;--r:#ff4040}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:'VT323',ui-monospace,Menlo,monospace;color:var(--g);touch-action:none}
+canvas{display:block;position:fixed;inset:0}
+#scan{position:fixed;inset:0;pointer-events:none;z-index:5;background:repeating-linear-gradient(to bottom,rgba(0,0,0,0) 0,rgba(0,0,0,0) 2px,rgba(0,0,0,.28) 3px);mix-blend-mode:multiply}
+#vig{position:fixed;inset:0;pointer-events:none;z-index:6;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 55%,rgba(0,0,0,.65) 100%)}
+.hud{position:fixed;z-index:10;text-shadow:0 0 6px var(--g);font-size:20px;line-height:1.05;pointer-events:none;letter-spacing:1px}
+#title{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;border-bottom:1px solid var(--gd);padding-bottom:4px;display:flex;justify-content:space-between;font-size:22px}
+#title b{color:var(--a);text-shadow:0 0 8px var(--a)}
+#data{top:calc(44px + env(safe-area-inset-top));left:10px;min-width:210px;background:rgba(0,12,2,.55);border:1px solid var(--gd);padding:6px 8px}
+#data div{display:flex;justify-content:space-between;gap:12px}
+#data span:first-child{color:#1fa83f}
+#msg{bottom:calc(66px + env(safe-area-inset-bottom));left:10px;right:10px;text-align:center;color:var(--a);text-shadow:0 0 8px var(--a);font-size:22px}
+#btns{position:fixed;z-index:11;bottom:calc(10px + env(safe-area-inset-bottom));left:8px;right:8px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+button{font:inherit;font-size:20px;color:var(--g);background:rgba(0,20,4,.75);border:1px solid var(--g);padding:7px 11px;text-shadow:0 0 5px var(--g);box-shadow:0 0 8px rgba(57,255,106,.35);text-transform:uppercase;letter-spacing:1px}
+button:active,button.on{background:var(--g);color:#001a05;text-shadow:none}
+#boot{position:fixed;inset:0;z-index:50;background:#000;padding:20px;font-size:24px;white-space:pre;text-shadow:0 0 6px var(--g);transition:opacity .6s}
+#cur{display:inline-block;width:12px;height:20px;background:var(--g);animation:bl 1s steps(2) infinite;vertical-align:-3px}
+@keyframes bl{50%{opacity:0}}
+@media (max-width:480px){#data{font-size:18px;min-width:180px}#title{font-size:18px}button{font-size:18px;padding:6px 8px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="boot"></div>
+<div id="title" class="hud"><span>NORAD <b>SANTA</b> TRACKING SYSTEM</span><span id="clock">--:--:--Z</span></div>
+<div id="data" class="hud">
+  <div><span>STATUS</span><span id="st">--</span></div>
+  <div><span>LAT</span><span id="lat">--</span></div>
+  <div><span>LON</span><span id="lon">--</span></div>
+  <div><span>ALT</span><span id="alt">--</span></div>
+  <div><span>SPEED</span><span id="spd">--</span></div>
+  <div><span>NEAR</span><span id="near">--</span></div>
+  <div><span>GIFTS</span><span id="gifts">--</span></div>
+</div>
+<div id="msg" class="hud"></div>
+<div id="btns">
+  <button id="bTrack" class="on">TRACK</button>
+  <button id="bStreet">STREET ▶</button>
+  <button id="bGlobe" style="display:none">◀ GLOBE</button>
+  <button id="bSpeed">LIVE</button>
+</div>
+<div id="scan"></div><div id="vig"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+
+const G=0x39ff6a, GD=0x0b4d1c, AMB=0xffb000, RED=0xff3030;
+const $=id=>document.getElementById(id);
+
+/* ---------- boot sequence ---------- */
+(async()=>{
+  const b=$('boot');
+  const lines=['APPLE ][','','NORAD SANTA TRACKING SYSTEM  REV 2026','(C) NORTH POLE DEFENSE COMMAND','','LOADING GLOBE VECTORS .......... OK','ACQUIRING SLEIGH TRANSPONDER ... OK','CALIBRATING CHIMNEY RADAR ...... OK','COOKIE SENSORS ................. ARMED','','] RUN SANTA'];
+  let t='';for(const l of lines){t+=l+'\n';b.textContent=t;await new Promise(r=>setTimeout(r,110));}
+  b.innerHTML=t+'<span id="cur"></span>';
+  setTimeout(()=>{b.style.opacity=0;setTimeout(()=>b.remove(),700)},500);
+})();
+
+/* ---------- renderer ---------- */
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+document.body.prepend(renderer.domElement);
+
+const globeScene=new THREE.Scene(); globeScene.background=new THREE.Color(0x000300);
+const streetScene=new THREE.Scene(); streetScene.background=new THREE.Color(0x000a02);
+streetScene.fog=new THREE.Fog(0x000a02,25,95);
+const gCam=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,0.01,100); gCam.position.set(0,0.5,3.2);
+const sCam=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,0.1,300); sCam.position.set(0,8,18);
+
+const composer=new EffectComposer(renderer);
+const rp=new RenderPass(globeScene,gCam); composer.addPass(rp);
+const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),0.9,0.55,0.05); composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+const gCtl=new OrbitControls(gCam,renderer.domElement);
+gCtl.enablePan=false; gCtl.enableDamping=true; gCtl.dampingFactor=0.08; gCtl.minDistance=1.06; gCtl.maxDistance=7; gCtl.rotateSpeed=0.6; gCtl.zoomSpeed=0.9;
+const sCtl=new OrbitControls(sCam,renderer.domElement);
+sCtl.enablePan=false; sCtl.enableDamping=true; sCtl.minDistance=4; sCtl.maxDistance=60; sCtl.maxPolarAngle=Math.PI*0.495; sCtl.enabled=false;
+
+/* ---------- helpers ---------- */
+const ll2v=(lat,lon,r=1)=>{const la=lat*Math.PI/180,lo=lon*Math.PI/180;return new THREE.Vector3(r*Math.cos(la)*Math.sin(lo),r*Math.sin(la),r*Math.cos(la)*Math.cos(lo));};
+const lineMat=c=>new THREE.LineBasicMaterial({color:c});
+function vecModel(geo,fill=0x011a06,line=G,scene){
+  const g=new THREE.Group();
+  g.add(new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:fill,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1})));
+  g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo,20),lineMat(line)));
+  return g;
+}
+
+/* ---------- Santa real-time model ---------- */
+function startMs(simMs){const y=new Date(simMs).getUTCFullYear();return Date.UTC(y,11,24,10,0,0);}
+function santaAt(ms){
+  const s0=startMs(ms),h=(ms-s0)/3.6e6;
+  if(h<0||h>26.3) return {lat:90,lon:0,away:h<0?'PRE':'HOME',h,p:h<0?0:1};
+  let lon=-150-h*15; lon=((lon+540)%360)-180;
+  let lat=32*Math.sin(h*0.62)+14*Math.sin(h*1.45+1)+6;
+  lat=Math.max(-52,Math.min(62,lat));
+  const p=Math.min(1,h/26);
+  return {lat,lon,away:null,h,p};
+}
+const CITIES=[['AUCKLAND',-36.8,174.8],['SYDNEY',-33.9,151.2],['TOKYO',35.7,139.7],['SEOUL',37.6,127],['BEIJING',39.9,116.4],['SINGAPORE',1.35,103.8],['BANGKOK',13.8,100.5],['DELHI',28.6,77.2],['DUBAI',25.2,55.3],['MOSCOW',55.8,37.6],['CAIRO',30,31.2],['NAIROBI',-1.3,36.8],['LAGOS',6.5,3.4],['CAPE TOWN',-33.9,18.4],['ISTANBUL',41,28.9],['ROME',41.9,12.5],['PARIS',48.9,2.35],['LONDON',51.5,-0.13],['MADRID',40.4,-3.7],['REYKJAVIK',64.1,-21.9],['RIO',-22.9,-43.2],['BUENOS AIRES',-34.6,-58.4],['SANTIAGO',-33.4,-70.7],['LIMA',-12,-77],['BOGOTA',4.7,-74.1],['MEXICO CITY',19.4,-99.1],['NEW YORK',40.7,-74],['PHILADELPHIA',40,-75.2],['RICHLAND PA',40.3,-76.3],['TORONTO',43.7,-79.4],['CHICAGO',41.9,-87.6],['HOUSTON',29.8,-95.4],['DENVER',39.7,-105],['LOS ANGELES',34,-118.2],['SEATTLE',47.6,-122.3],['ANCHORAGE',61.2,-149.9],['HONOLULU',21.3,-157.9],['FIJI',-18.1,178.4],['MANILA',14.6,121],['JAKARTA',-6.2,106.8],['KARACHI',24.9,67],['NORTH POLE',90,0]];
+function nearest(lat,lon){let b=null,bd=1e9;const v=ll2v(lat,lon);for(const c of CITIES){const d=v.distanceTo(ll2v(c[1],c[2]));if(d<bd){bd=d;b=c;}}return b[0]+(bd>0.18?' (~'+Math.round(bd*6371/100)*100+'KM)':'');}
+
+/* ---------- GLOBE ---------- */
+const globe=new THREE.Group(); globeScene.add(globe);
+globe.add(new THREE.Mesh(new THREE.SphereGeometry(0.995,64,48),new THREE.MeshBasicMaterial({color:0x000f03})));
+{ // graticule
+  const pts=[];
+  for(let lat=-60;lat<=60;lat+=30){for(let i=0;i<180;i++){pts.push(ll2v(lat,i*2-180,1.001),ll2v(lat,(i+1)*2-180,1.001));}}
+  for(let lon=-180;lon<180;lon+=30){for(let i=0;i<90;i++){pts.push(ll2v(-90+i*2,lon,1.001),ll2v(-90+(i+1)*2,lon,1.001));}}
+  const g=new THREE.BufferGeometry().setFromPoints(pts);
+  globe.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x0e5a22,transparent:true,opacity:.7})));
+}
+// atmosphere rim
+globe.add(new THREE.Mesh(new THREE.SphereGeometry(1.03,48,32),new THREE.ShaderMaterial({transparent:true,side:THREE.BackSide,depthWrite:false,blending:THREE.AdditiveBlending,
+ vertexShader:'varying vec3 n;void main(){n=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:'varying vec3 n;void main(){float i=pow(0.62-dot(n,vec3(0,0,1.)),3.);gl_FragColor=vec4(.2,1.,.4,1.)*i*.9;}'})));
+// stars
+{const p=[];for(let i=0;i<1500;i++){const v=new THREE.Vector3().randomDirection().multiplyScalar(30+Math.random()*20);p.push(v);}
+ globeScene.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(p),new THREE.PointsMaterial({color:0x66ff88,size:.06,sizeAttenuation:true,transparent:true,opacity:.7})));}
+
+// land (outline + dots) loaded at runtime
+const landGroup=new THREE.Group(); globe.add(landGroup);
+async function loadLand(){
+  const urls=['https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_110m_land.geojson','https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_land.geojson'];
+  let gj=null;for(const u of urls){try{const r=await fetch(u);if(r.ok){gj=await r.json();break;}}catch(e){}}
+  if(!gj){$('msg').textContent='MAP DATA OFFLINE - GRID MODE';return;}
+  const polys=[];
+  for(const f of gj.features){const g=f.geometry;const arr=g.type==='Polygon'?[g.coordinates]:g.coordinates;for(const p of arr)polys.push(p);}
+  const lp=[];
+  for(const p of polys){const ring=p[0];for(let i=0;i<ring.length-1;i++){lp.push(ll2v(ring[i][1],ring[i][0],1.002),ll2v(ring[i+1][1],ring[i+1][0],1.002));}}
+  landGroup.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lp),new THREE.LineBasicMaterial({color:G})));
+  // dot fill
+  const bb=polys.map(p=>{let a=1e9,b=-1e9,c=1e9,d=-1e9;for(const [x,y] of p[0]){if(x<a)a=x;if(x>b)b=x;if(y<c)c=y;if(y>d)d=y;}return[a,b,c,d];});
+  const inside=(x,y,ring)=>{let c=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const xi=ring[i][0],yi=ring[i][1],xj=ring[j][0],yj=ring[j][1];if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))c=!c;}return c;};
+  const dp=[];
+  for(let lat=-80;lat<=84;lat+=1.6){const step=1.6/Math.max(.25,Math.cos(lat*Math.PI/180));for(let lon=-180;lon<180;lon+=step){
+    for(let k=0;k<polys.length;k++){const b=bb[k];if(lon<b[0]||lon>b[1]||lat<b[2]||lat>b[3])continue;if(inside(lon,lat,polys[k][0])){dp.push(ll2v(lat,lon,1.0015));break;}}}}
+  landGroup.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(dp),new THREE.PointsMaterial({color:0x1fd050,size:.006,sizeAttenuation:true,transparent:true,opacity:.85})));
+}
+loadLand();
+
+// path
+const trailLine=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:AMB}));
+const futureLine=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineDashedMaterial({color:0x8a6000,dashSize:.02,gapSize:.015}));
+globe.add(trailLine,futureLine);
+let pathBuiltFor=0;
+function buildPaths(simMs){
+  const s0=startMs(simMs);pathBuiltFor=simMs;
+  const tr=[],fu=[];const nowH=Math.max(0,Math.min(26,(simMs-s0)/3.6e6));
+  for(let h=0;h<=nowH;h+=0.05)tr.push(sv(s0+h*3.6e6,1.004));
+  tr.push(sv(simMs,1.004));
+  for(let h=nowH;h<=26;h+=0.05)fu.push(sv(s0+h*3.6e6,1.004));
+  trailLine.geometry.dispose();futureLine.geometry.dispose();
+  trailLine.geometry=new THREE.BufferGeometry().setFromPoints(tr);
+  futureLine.geometry=new THREE.BufferGeometry().setFromPoints(fu);futureLine.computeLineDistances();
+}
+function sv(ms,r){const s=santaAt(ms);return ll2v(s.lat,s.lon,r);}
+
+// marker
+const marker=new THREE.Group();globe.add(marker);
+const dot=new THREE.Mesh(new THREE.SphereGeometry(.012,16,12),new THREE.MeshBasicMaterial({color:RED}));
+const ring=new THREE.Mesh(new THREE.RingGeometry(.022,.026,40),new THREE.MeshBasicMaterial({color:AMB,side:THREE.DoubleSide}));
+const ring2=new THREE.Mesh(new THREE.RingGeometry(.03,.032,40),new THREE.MeshBasicMaterial({color:G,side:THREE.DoubleSide,transparent:true}));
+marker.add(dot,ring,ring2);
+const beam=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,.14)]),new THREE.LineBasicMaterial({color:AMB}));
+marker.add(beam);
+
+/* ---------- STREET SCENE ---------- */
+const street=new THREE.Group(); streetScene.add(street);
+{ const p=[];for(let i=0;i<900;i++){const v=new THREE.Vector3().randomDirection();v.y=Math.abs(v.y)*.9+.1;p.push(v.multiplyScalar(120+Math.random()*30));}
+  streetScene.add(new THREE.Points(new THREE.BufferGeometry().setFromPoints(p),new THREE.PointsMaterial({color:0x88ffaa,size:.9,sizeAttenuation:true,fog:false})));
+  const moon=new THREE.Mesh(new THREE.CircleGeometry(7,40),new THREE.MeshBasicMaterial({color:0xcfffd8,fog:false}));moon.position.set(-60,70,-120);moon.lookAt(0,0,0);streetScene.add(moon);}
+// ground
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(400,400),new THREE.MeshBasicMaterial({color:0x021a08}));ground.rotation.x=-Math.PI/2;street.add(ground);
+const grid=new THREE.GridHelper(400,200,0x0e6a2a,0x083a16);grid.position.y=.02;street.add(grid);
+// road
+const road=new THREE.Mesh(new THREE.PlaneGeometry(400,6),new THREE.MeshBasicMaterial({color:0x010d03}));road.rotation.x=-Math.PI/2;road.position.y=.03;street.add(road);
+{const p=[];for(let x=-200;x<200;x+=4){p.push(new THREE.Vector3(x,.05,0),new THREE.Vector3(x+2,.05,0));}
+ street.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(p),lineMat(AMB)));}
+
+let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return(seed-1)/2147483646;};
+const houses=[],windowsMats=[];
+function makeHouse(cx,cz,flip){
+  const w=3.6+rnd()*1.6,d=4+rnd()*1.5,h=2.4+rnd()*1.2,rh=1.5+rnd()*.8;
+  const g=new THREE.Group();g.position.set(cx,0,cz);
+  const body=vecModel(new THREE.BoxGeometry(w,h,d),0x03220b,G);body.position.y=h/2;g.add(body);
+  const shp=new THREE.Shape();shp.moveTo(-w/2-.3,0);shp.lineTo(w/2+.3,0);shp.lineTo(0,rh);shp.closePath();
+  const roofGeo=new THREE.ExtrudeGeometry(shp,{depth:d+.5,bevelEnabled:false});roofGeo.translate(0,0,-(d+.5)/2);
+  const roof=vecModel(roofGeo,0x0a3a14,0x7dffa0);roof.position.y=h;g.add(roof);
+  // snow cap line
+  const chx=w*0.28*(rnd()<.5?-1:1);
+  const roofYat=x=>h+rh*(1-Math.abs(x)/(w/2+.3));
+  const chTop=h+rh*0.82+.55;
+  const ch=vecModel(new THREE.BoxGeometry(.7,chTop-roofYat(chx)+.6,.7),0x1a0a03,AMB);ch.position.set(chx,(chTop+roofYat(chx)-.6)/2,0);g.add(ch);
+  // windows & door facing street
+  const dir=flip?-1:1;
+  const wm=new THREE.MeshBasicMaterial({color:0x5a4000});windowsMats.push(wm);
+  for(const wx of [-w*.28,w*.28]){const win=new THREE.Mesh(new THREE.PlaneGeometry(.8,.8),wm);win.position.set(wx,h*.55,-dir*(d/2+.01));win.rotation.y=flip?0:Math.PI;g.add(win);}
+  const door=new THREE.Mesh(new THREE.PlaneGeometry(.7,1.3),new THREE.MeshBasicMaterial({color:0x331100}));door.position.set(0,.65,-dir*(d/2+.01));door.rotation.y=flip?0:Math.PI;g.add(door);
+  // lights string along eaves
+  const lp=[];for(let i=0;i<=10;i++){const x=-w/2+(w*i/10);lp.push(new THREE.Vector3(x,h-.1,-dir*(d/2+.05)));}
+  const lights=new THREE.Points(new THREE.BufferGeometry().setFromPoints(lp),new THREE.PointsMaterial({color:i2c(),size:.25,sizeAttenuation:true}));g.add(lights);
+  street.add(g);
+  const ridge=new THREE.Vector3(cx,h+rh+.05,cz), chim=new THREE.Vector3(cx+chx,chTop,cz);
+  return {g,w,ridge,chim,wm,lights};
+}
+function i2c(){return [0xff3030,0xffb000,0x39ff6a,0x66aaff][Math.floor(rnd()*4)];}
+const N=11,SP=8.2;
+for(let i=0;i<N;i++){houses.push(makeHouse((i-(N-1)/2)*SP+rnd()*1.2,-8.5,false));}
+for(let i=0;i<N;i++){houses.push(makeHouse((i-(N-1)/2)*SP+rnd()*1.2+3,8.5,true));}
+// trees
+for(let i=0;i<40;i++){const x=(rnd()-.5)*110,z=(rnd()<.5?-1:1)*(15+rnd()*20);
+  const t=new THREE.Group();for(let k=0;k<3;k++){const c=vecModel(new THREE.ConeGeometry(1.6-k*.4,2.2,7),0x02260c,0x1fd050);c.position.y=1.6+k*1.2;t.add(c);}
+  t.position.set(x,0,z);t.scale.setScalar(.8+rnd()*.8);street.add(t);}
+// snow
+const SN=1200;const snowPos=new Float32Array(SN*3);for(let i=0;i<SN;i++){snowPos[i*3]=(rnd()-.5)*80;snowPos[i*3+1]=rnd()*30;snowPos[i*3+2]=(rnd()-.5)*80;}
+const snowGeo=new THREE.BufferGeometry();snowGeo.setAttribute('position',new THREE.BufferAttribute(snowPos,3));
+const snow=new THREE.Points(snowGeo,new THREE.PointsMaterial({color:0xddffe5,size:.16,sizeAttenuation:true,transparent:true,opacity:.9}));street.add(snow);
+
+// Santa model
+function buildSanta(){
+  const s=new THREE.Group();
+  const body=vecModel(new THREE.BoxGeometry(.55,.7,.4),0x6a0a0a,RED);body.position.y=.55;s.add(body);
+  const belt=new THREE.Mesh(new THREE.BoxGeometry(.58,.1,.43),new THREE.MeshBasicMaterial({color:0x111111}));belt.position.y=.5;s.add(belt);
+  const head=vecModel(new THREE.SphereGeometry(.22,10,8),0x6a3a2a,0xffcc99);head.position.y=1.12;s.add(head);
+  const beard=vecModel(new THREE.BoxGeometry(.34,.3,.1),0x888888,0xffffff);beard.position.set(0,1.0,.17);s.add(beard);
+  const hat=vecModel(new THREE.ConeGeometry(.24,.45,8),0x6a0a0a,RED);hat.position.set(-.04,1.45,0);hat.rotation.z=.25;s.add(hat);
+  const pom=new THREE.Mesh(new THREE.SphereGeometry(.07,8,6),new THREE.MeshBasicMaterial({color:0xffffff}));pom.position.set(.12,1.62,0);s.add(pom);
+  const bag=vecModel(new THREE.SphereGeometry(.34,8,6),0x4a3a08,AMB);bag.position.set(-.1,.7,-.38);s.add(bag);
+  const legL=vecModel(new THREE.BoxGeometry(.17,.4,.2),0x6a0a0a,RED);legL.position.set(-.14,.1,0);
+  const legR=legL.clone();legR.position.x=.14;s.add(legL,legR);
+  s.userData={legL,legR,bag};
+  return s;
+}
+const santa=buildSanta();street.add(santa);
+
+// sleigh + reindeer
+const sleigh=new THREE.Group();
+{const seat=vecModel(new THREE.BoxGeometry(2,.7,.9),0x6a0a0a,RED);seat.position.y=.5;sleigh.add(seat);
+ const back=vecModel(new THREE.BoxGeometry(.3,1.1,.9),0x6a0a0a,RED);back.position.set(-1,.9,0);sleigh.add(back);
+ const run=new THREE.Mesh(new THREE.TorusGeometry(.5,.04,6,18,Math.PI),new THREE.MeshBasicMaterial({color:AMB}));run.position.set(1,0,.3);run.rotation.z=Math.PI;sleigh.add(run);
+ const run2=run.clone();run2.position.z=-.3;sleigh.add(run2);
+ const rail=new THREE.Mesh(new THREE.BoxGeometry(5.8,.04,.04),new THREE.MeshBasicMaterial({color:0xffffff}));rail.position.set(2.1,.5,0);sleigh.add(rail);
+ const gifts=vecModel(new THREE.BoxGeometry(.6,.5,.5),0x0a3a14,G);gifts.position.set(-.3,1.05,0);sleigh.add(gifts);
+ for(let i=0;i<4;i++){const r=new THREE.Group();
+   const b=vecModel(new THREE.BoxGeometry(.9,.4,.3),0x2a1505,0xcc8844);r.add(b);
+   const hd=vecModel(new THREE.BoxGeometry(.3,.3,.25),0x2a1505,0xcc8844);hd.position.set(.55,.3,0);r.add(hd);
+   const ant=new THREE.Mesh(new THREE.TorusGeometry(.12,.015,4,8,Math.PI),new THREE.MeshBasicMaterial({color:0xffddaa}));ant.position.set(.55,.55,0);r.add(ant);
+   r.position.set(1.8+i*1.0,.2,(i%2?.35:-.35));r.userData.ph=i;sleigh.add(r);}
+ const nose=new THREE.Mesh(new THREE.SphereGeometry(.07,8,6),new THREE.MeshBasicMaterial({color:0xff2020}));nose.position.set(1.8+3*1.0+.8,.3,.0);sleigh.add(nose);
+ sleigh.userData.nose=nose;}
+street.add(sleigh);
+sleigh.scale.setScalar(.8);
+
+// sparkle burst
+const SP_N=80;const spPos=new Float32Array(SP_N*3),spVel=new Float32Array(SP_N*3),spLife=new Float32Array(SP_N);
+const spGeo=new THREE.BufferGeometry();spGeo.setAttribute('position',new THREE.BufferAttribute(spPos,3));
+const sparks=new THREE.Points(spGeo,new THREE.PointsMaterial({color:AMB,size:.22,sizeAttenuation:true,transparent:true,opacity:1}));street.add(sparks);
+let spN=0;
+function burst(p){for(let i=0;i<SP_N;i++){spPos.set([p.x,p.y,p.z],i*3);const v=new THREE.Vector3().randomDirection();v.y=Math.abs(v.y)*1.2+.6;spVel.set([v.x*3,v.y*4,v.z*3],i*3);spLife[i]=1+Math.random()*.6;}}
+for(let i=0;i<SP_N;i++){spPos[i*3+1]=-100;spLife[i]=0;}
+
+// route: row A west->east then row B east->west
+const rowA=houses.slice(0,N).sort((a,b)=>a.ridge.x-b.ridge.x);
+const rowB=houses.slice(N).sort((a,b)=>b.ridge.x-a.ridge.x);
+const route=[...rowA,...rowB];
+let stop=0,phase='JUMP',pt=0,from=new THREE.Vector3(route[0].ridge.x-9,.1,route[0].ridge.z),to=new THREE.Vector3(),landP=new THREE.Vector3();
+let deliveredLocal=0;
+function setTarget(){const h=route[stop];landP.set(h.ridge.x-0.1,h.ridge.y,h.ridge.z);}
+setTarget();
+santa.position.copy(from);
+const DUR={JUMP:.95,WALK:.4,DOWN:.7,WAIT:1.0,UP:.55};
+const sleighTarget=new THREE.Vector3();
+function updateSanta(dt,t){
+  pt+=dt;const h=route[stop],d=DUR[phase];const k=Math.min(1,pt/d);
+  const ud=santa.userData;
+  if(phase==='JUMP'){
+    const a=from,b=landP;
+    const dist=a.distanceTo(b);
+    santa.position.lerpVectors(a,b,k);santa.position.y+=Math.sin(k*Math.PI)*(1.6+dist*.18);
+    const dx=b.x-a.x;santa.rotation.y=dx>=0?Math.PI/2:-Math.PI/2; // face travel dir
+    santa.rotation.z=Math.sin(k*Math.PI)*-.25*Math.sign(dx||1);
+    ud.legL.rotation.x=Math.sin(k*Math.PI)*.9;ud.legR.rotation.x=-Math.sin(k*Math.PI)*.9;
+    santa.scale.setScalar(1);
+    if(k>=1){phase='WALK';pt=0;from.copy(santa.position);to.copy(h.chim);santa.rotation.z=0;}
+  } else if(phase==='WALK'){
+    santa.position.lerpVectors(from,to,k);santa.position.y+=Math.abs(Math.sin(k*Math.PI*3))*.2;
+    ud.legL.rotation.x=Math.sin(t*20)*.6;ud.legR.rotation.x=-Math.sin(t*20)*.6;
+    if(k>=1){phase='DOWN';pt=0;from.copy(santa.position);}
+  } else if(phase==='DOWN'){
+    santa.position.set(from.x,from.y-k*2.6,from.z);santa.scale.setScalar(1-k*.85);
+    if(k>=1){phase='WAIT';pt=0;santa.visible=false;burst(new THREE.Vector3(h.chim.x,h.chim.y+.3,h.chim.z));h.wm.color.setHex(0xffd060);deliveredLocal++;}
+  } else if(phase==='WAIT'){
+    if(k>=1){phase='UP';pt=0;santa.visible=true;h.wm.color.setHex(0x5a4000);burst(new THREE.Vector3(h.chim.x,h.chim.y+.3,h.chim.z));}
+  } else if(phase==='UP'){
+    santa.position.set(h.chim.x,h.chim.y-2.6+k*2.6,h.chim.z);santa.scale.setScalar(.15+k*.85);
+    if(k>=1){phase='JUMP';pt=0;from.copy(h.chim);stop=(stop+1)%route.length;setTarget();santa.scale.setScalar(1);}
+  }
+  // sleigh follows above/behind
+  const dirX=(landP.x-h.chim.x)>=0?1:-1;
+  sleighTarget.set(santa.position.x-dirX*3,Math.max(santa.position.y,h.ridge.y)+4.8,santa.position.z+(h.ridge.z<0?-3:3));
+  sleigh.position.lerp(sleighTarget,1-Math.pow(.02,dt));
+  sleigh.position.y+=Math.sin(t*2)*.01;
+  const targetRot=dirX>0?Math.PI*0:Math.PI;
+  sleigh.rotation.y+=((dirX>0?0:Math.PI)-sleigh.rotation.y)*Math.min(1,dt*3);
+  sleigh.rotation.z=Math.sin(t*1.7)*.05;
+  sleigh.children.forEach(c=>{if(c.userData.ph!==undefined)c.rotation.z=Math.sin(t*6+c.userData.ph)*.18;});
+  // sparks
+  for(let i=0;i<SP_N;i++){if(spLife[i]>0){spLife[i]-=dt;spVel[i*3+1]-=9*dt;spPos[i*3]+=spVel[i*3]*dt;spPos[i*3+1]+=spVel[i*3+1]*dt;spPos[i*3+2]+=spVel[i*3+2]*dt;if(spLife[i]<=0)spPos[i*3+1]=-100;}}
+  spGeo.attributes.position.needsUpdate=true;
+  // snow
+  const sp=snowGeo.attributes.position.array;
+  for(let i=0;i<SN;i++){sp[i*3+1]-=dt*(1.2+(i%5)*.3);sp[i*3]+=Math.sin(t+i)*dt*.3;if(sp[i*3+1]<0){sp[i*3+1]=30;sp[i*3]=santa.position.x+(Math.random()-.5)*80;sp[i*3+2]=(Math.random()-.5)*80;}}
+  snowGeo.attributes.position.needsUpdate=true;
+}
+
+/* ---------- mode switching ---------- */
+let mode='globe',tracking=true;
+function toStreet(){
+  if(mode==='street')return;mode='street';rp.scene=streetScene;rp.camera=sCam;
+  gCtl.enabled=false;sCtl.enabled=true;
+  sCtl.target.copy(santa.position);sCam.position.copy(santa.position).add(new THREE.Vector3(0,7,16));
+  $('bStreet').style.display='none';$('bGlobe').style.display='';bloom.strength=1.1;
+}
+function toGlobe(){
+  if(mode==='globe')return;mode='globe';rp.scene=globeScene;rp.camera=gCam;
+  sCtl.enabled=false;gCtl.enabled=true;
+  gCam.position.setLength(2.2);$('bStreet').style.display='';$('bGlobe').style.display='none';bloom.strength=.9;
+}
+$('bStreet').onclick=()=>{ if(mode==='globe'){ // fly in
+  flying=1;}};
+$('bGlobe').onclick=toGlobe;
+$('bTrack').onclick=()=>{tracking=!tracking;$('bTrack').classList.toggle('on',tracking);};
+let flying=0;
+let speeds=[1,60,600,3600],si=0,simMs=Date.now(),warpOn=false;
+$('bSpeed').onclick=()=>{si=(si+1)%speeds.length;$('bSpeed').textContent=si?('WARP x'+speeds[si]):'LIVE';if(!si)simMs=Date.now();};
+gCtl.addEventListener('start',()=>{tracking=false;$('bTrack').classList.remove('on');});
+
+/* ---------- main loop ---------- */
+const clock=new THREE.Clock();let hudT=0,lastS=null;
+const fmtLat=v=>Math.abs(v).toFixed(3)+'°'+(v>=0?'N':'S'),fmtLon=v=>Math.abs(v).toFixed(3)+'°'+(v>=0?'E':'W');
+function frame(){
+  const dt=Math.min(.05,clock.getDelta()),t=clock.elapsedTime;
+  if(si===0)simMs=Date.now();else simMs+=dt*1000*speeds[si];
+  const s=santaAt(simMs);lastS=s;
+  if(Math.abs(simMs-pathBuiltFor)>120000)buildPaths(simMs);
+  const p=ll2v(s.lat,s.lon,1.004);
+  marker.position.copy(p);marker.lookAt(p.clone().multiplyScalar(2));
+  const pulse=(t%1.5)/1.5;ring2.scale.setScalar(1+pulse*2.5);ring2.material.opacity=1-pulse;ring.rotation.z=t;
+  beam.visible=true;
+
+  if(mode==='globe'){
+    if(flying){ // zoom toward santa
+      const target=p.clone().normalize();
+      const cur=gCam.position.clone();const d=cur.length();
+      const nd=Math.max(1.05,d-(d-1.05)*Math.min(1,dt*2.8)-0.004);
+      const dir=cur.normalize().lerp(target,Math.min(1,dt*4)).normalize();
+      gCam.position.copy(dir.multiplyScalar(nd));
+      if(nd<1.12){flying=0;toStreet();}
+    } else if(tracking){
+      const d=gCam.position.length();
+      const dir=gCam.position.clone().normalize().lerp(p.clone().normalize(),Math.min(1,dt*1.5)).normalize();
+      gCam.position.copy(dir.multiplyScalar(d));
+    }
+    gCtl.update();
+    if(gCtl.getDistance&&gCam.position.length()<1.11&&!flying){toStreet();}
+  } else {
+    updateSanta(dt,t);
+    const nt=santa.position.clone();nt.y=Math.max(nt.y,2);
+    const delta=nt.clone().sub(sCtl.target).multiplyScalar(Math.min(1,dt*3));
+    sCtl.target.add(delta);sCam.position.add(delta);
+    sCtl.update();
+    if(sCam.position.distanceTo(sCtl.target)>=58)toGlobe();
+  }
+  composer.render();
+  hudT+=dt;if(hudT>.2){hudT=0;hud(s);}
+  requestAnimationFrame(frame);
+}
+function hud(s){
+  const d=new Date(simMs);
+  $('clock').textContent=d.toISOString().substr(11,8)+'Z';
+  const away=s.away;
+  $('st').textContent=away==='PRE'?'AT WORKSHOP':away==='HOME'?'RETURNED':'IN FLIGHT';
+  $('st').style.color=away?'#ffb000':'#ff6040';
+  $('lat').textContent=fmtLat(s.lat);$('lon').textContent=fmtLon(s.lon);
+  const s2=santaAt(simMs+60000);const dd=ll2v(s.lat,s.lon).distanceTo(ll2v(s2.lat,s2.lon));
+  const kmh=away?0:dd*6371*60;
+  $('spd').textContent=away?'0 KM/H':Math.round(kmh).toLocaleString()+' KM/H';
+  $('alt').textContent=away?'0 M':(mode==='street'?'ROOFTOP':(3000+Math.round(1500*Math.sin(simMs/9000))).toLocaleString()+' M');
+  $('near').textContent=nearest(s.lat,s.lon);
+  const g=Math.floor(s.p*2.3e9)+(mode==='street'?deliveredLocal:0);
+  $('gifts').textContent=g.toLocaleString();
+  $('msg').textContent=mode==='street'?(phase==='DOWN'||phase==='WAIT'?'>> DELIVERING PRESENTS <<':phase==='JUMP'?'>> ROOFTOP HOP <<':'')+'':(away==='PRE'?'SANTA DEPARTS 10:00Z DEC 24':away==='HOME'?'MISSION COMPLETE - SANTA IS HOME':'');
+}
+buildPaths(simMs);
+frame();
+addEventListener('resize',()=>{renderer.setSize(innerWidth,innerHeight);composer.setSize(innerWidth,innerHeight);gCam.aspect=sCam.aspect=innerWidth/innerHeight;gCam.updateProjectionMatrix();sCam.updateProjectionMatrix();});
+</script>
+</body>
+</html>

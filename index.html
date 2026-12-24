@@ -91,7 +91,7 @@ composer.addPass(new OutputPass());
 const gCtl=new OrbitControls(gCam,renderer.domElement);
 gCtl.enablePan=false; gCtl.enableDamping=true; gCtl.dampingFactor=0.08; gCtl.minDistance=1.06; gCtl.maxDistance=7; gCtl.rotateSpeed=0.6; gCtl.zoomSpeed=0.9;
 const sCtl=new OrbitControls(sCam,renderer.domElement);
-sCtl.enablePan=false; sCtl.enableDamping=true; sCtl.minDistance=4; sCtl.maxDistance=60; sCtl.maxPolarAngle=Math.PI*0.495; sCtl.enabled=false;
+sCtl.enablePan=false; sCtl.enableDamping=true; sCtl.minDistance=3; sCtl.maxDistance=60; sCtl.maxPolarAngle=Math.PI*0.495; sCtl.enabled=false;
 
 /* ---------- helpers ---------- */
 const ll2v=(lat,lon,r=1)=>{const la=lat*Math.PI/180,lo=lon*Math.PI/180;return new THREE.Vector3(r*Math.cos(la)*Math.sin(lo),r*Math.sin(la),r*Math.cos(la)*Math.cos(lo));};
@@ -246,8 +246,7 @@ function buildSanta(){
   const bag=vecModel(new THREE.SphereGeometry(.34,8,6),0x4a3a08,AMB);bag.position.set(-.1,.7,-.38);s.add(bag);
   const legL=vecModel(new THREE.BoxGeometry(.17,.4,.2),0x6a0a0a,RED);legL.position.set(-.14,.1,0);
   const legR=legL.clone();legR.position.x=.14;s.add(legL,legR);
-  s.userData={legL,legR,bag};
-  return s;
+  s.scale.setScalar(2.1);const root=new THREE.Group();root.add(s);root.userData={legL,legR,bag};return root;
 }
 const santa=buildSanta();street.add(santa);
 
@@ -267,7 +266,7 @@ const sleigh=new THREE.Group();
  const nose=new THREE.Mesh(new THREE.SphereGeometry(.07,8,6),new THREE.MeshBasicMaterial({color:0xff2020}));nose.position.set(1.8+3*1.0+.8,.3,.0);sleigh.add(nose);
  sleigh.userData.nose=nose;}
 street.add(sleigh);
-sleigh.scale.setScalar(.8);
+sleigh.scale.setScalar(1.5);
 
 // sparkle burst
 const SP_N=80;const spPos=new Float32Array(SP_N*3),spVel=new Float32Array(SP_N*3),spLife=new Float32Array(SP_N);
@@ -315,7 +314,7 @@ function updateSanta(dt,t){
   }
   // sleigh follows above/behind
   const dirX=(landP.x-h.chim.x)>=0?1:-1;
-  sleighTarget.set(santa.position.x-dirX*3,Math.max(santa.position.y,h.ridge.y)+4.8,santa.position.z+(h.ridge.z<0?-3:3));
+  sleighTarget.set(santa.position.x-dirX*3,Math.max(santa.position.y,h.ridge.y)+6.5,santa.position.z+(h.ridge.z<0?-3:3));
   sleigh.position.lerp(sleighTarget,1-Math.pow(.02,dt));
   sleigh.position.y+=Math.sin(t*2)*.01;
   const targetRot=dirX>0?Math.PI*0:Math.PI;
@@ -336,7 +335,7 @@ let mode='globe',tracking=true;
 function toStreet(){
   if(mode==='street')return;mode='street';rp.scene=streetScene;rp.camera=sCam;
   gCtl.enabled=false;sCtl.enabled=true;
-  sCtl.target.copy(santa.position);sCam.position.copy(santa.position).add(new THREE.Vector3(0,7,16));
+  sCtl.target.copy(santa.position);sCam.position.copy(santa.position).add(new THREE.Vector3(0,5,12));
   $('bStreet').style.display='none';$('bGlobe').style.display='';bloom.strength=1.1;
 }
 function toGlobe(){
